@@ -25,18 +25,35 @@ function handleChatSubmit(e) {
     addUserMessage(text);
     input.value = '';
 
-    // Simple keyword matching for demo AI
+    // Simple keyword matching for demo AI with REAL DATA
     setTimeout(() => {
         const query = text.toLowerCase();
+        
         if (query.includes('hello') || query.includes('hi')) {
             addBotMessage(CHAT_RESPONSES.greetings[Math.floor(Math.random() * CHAT_RESPONSES.greetings.length)]);
-        } else if (query.includes('restock') || query.includes('stock') || query.includes('reorder')) {
-            addBotMessage(CHAT_RESPONSES.restock[Math.floor(Math.random() * CHAT_RESPONSES.restock.length)]);
-        } else if (query.includes('sales') || query.includes('revenue') || query.includes('profit') || query.includes('sell')) {
-            addBotMessage(CHAT_RESPONSES.sales[Math.floor(Math.random() * CHAT_RESPONSES.sales.length)]);
-        } else if (query.includes('supplier') || query.includes('price') || query.includes('quote')) {
-            addBotMessage(CHAT_RESPONSES.suppliers[Math.floor(Math.random() * CHAT_RESPONSES.suppliers.length)]);
-        } else {
+        } 
+        else if (query.includes('restock') || query.includes('stock') || query.includes('reorder') || query.includes('low')) {
+            const lowStock = products.filter(p => p.stock <= p.minLevel);
+            if (lowStock.length > 0) {
+                const names = lowStock.slice(0, 3).map(p => `**${p.name}** (${p.stock} left)`).join(', ');
+                addBotMessage(`I've analyzed your inventory. You should prioritize restocking: ${names}. You have **${lowStock.length}** items at or below critical levels.`);
+            } else {
+                addBotMessage("Your inventory levels look healthy! No products are currently below their minimum stock thresholds.");
+            }
+        } 
+        else if (query.includes('sales') || query.includes('revenue') || query.includes('profit') || query.includes('money')) {
+            const totalRev = sales.reduce((s, o) => s + o.total, 0);
+            const thisMonth = sales.filter(s => new Date(s.date).getMonth() === new Date().getMonth()).reduce((s, o) => s + o.total, 0);
+            addBotMessage(`Your total revenue is **₹${totalRev.toLocaleString('en-IN')}**. This month, you've generated **₹${thisMonth.toLocaleString('en-IN')}** in sales. Keep it up!`);
+        } 
+        else if (query.includes('supplier') || query.includes('best') || query.includes('price')) {
+            const topSupplier = suppliers.sort((a,b) => b.rating - a.rating)[0];
+            addBotMessage(`Based on your data, **${topSupplier ? topSupplier.name : 'your primary supplier'}** has the highest reliability rating (${topSupplier ? topSupplier.rating : '4.5'}/5).`);
+        }
+        else if (query.includes('help') || query.includes('support') || query.includes('care') || query.includes('contact') || query.includes('number')) {
+            addBotMessage("Need assistance? You can reach our **Customer Care** at **+91-1800-SMART-STK** (available 24/7) or email us at **support@smartstock.ai**.");
+        }
+        else {
             addBotMessage(CHAT_RESPONSES.unknown[Math.floor(Math.random() * CHAT_RESPONSES.unknown.length)]);
         }
     }, 800);

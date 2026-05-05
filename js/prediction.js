@@ -49,7 +49,7 @@ function runPrediction(){
       <td>${p.stock} ${p.unit}</td>
       <td>${p.predictedNeed} ${p.unit}</td>
       <td><span class="${p.gap>0?'badge badge-danger':'badge badge-success'}">${p.gap>0?'+'+p.gap+' needed':'Sufficient'}</span></td>
-      <td><span class="badge ${p.action==='Reorder'?'badge-warning':'badge-success'}">${p.action}</span></td>
+      <td>${p.action==='Reorder'?`<button class="btn btn-sm btn-warning" style="color:white" onclick="reorderProduct(${p.id})">Restock</button>`:`<span class="badge badge-success">${p.action}</span>`}</td>
       <td><div style="display:flex;align-items:center;gap:8px"><div style="flex:1;height:6px;background:var(--bg3);border-radius:3px"><div style="height:100%;width:${p.confidence}%;background:var(--primary);border-radius:3px"></div></div><span style="font-size:.74rem;color:var(--text-muted)">${p.confidence}%</span></div></td>
     </tr>`).join('');
   drawPredictionChart(preds);drawSeasonalChart(month);
@@ -78,7 +78,15 @@ function initReports(){
   const efficiency=Math.round((inStock/products.length)*100);
   const totalProfit=products.reduce((s,p)=>s+(p.price-(p.costPrice||p.price*0.6))*p.stock,0);
 
-  document.getElementById('rTurnover').textContent=Math.floor(25+Math.random()*15)+' days';
+  const dailySales = sales.filter(s => {
+    const d = new Date(s.date);
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    return d > thirtyDaysAgo;
+  }).reduce((sum, s) => sum + s.items.reduce((iSum, i) => iSum + i.qty, 0), 0) / 30;
+
+  const turnover = dailySales > 0 ? Math.round(products.reduce((s, p) => s + p.stock, 0) / dailySales) : 0;
+  document.getElementById('rTurnover').textContent=(turnover || '—') + (turnover ? ' days' : 'No sales yet');
   document.getElementById('rRevenue').textContent='₹'+Math.round(totalVal*1.3).toLocaleString('en-IN');
   document.getElementById('rReorder').textContent=reorderCount;
   document.getElementById('rEfficiency').textContent=efficiency+'%';
@@ -89,25 +97,134 @@ function initReports(){
       <td>₹${p.price.toLocaleString('en-IN')}</td><td>₹${(p.price*p.stock).toLocaleString('en-IN')}</td>
       <td style="color:var(--accent)">₹${((p.price-(p.costPrice||p.price*0.6))*p.stock).toLocaleString('en-IN')}</td>
       <td><span class="badge ${p.stock===0?'badge-danger':p.stock<=p.minLevel?'badge-warning':'badge-success'}">${p.stock===0?'Out of Stock':p.stock<=p.minLevel?'Low Stock':'In Stock'}</span></td>
-      <td>${p.stock<=p.minLevel?'<span style="color:var(--danger)">Reorder Now</span>':'—'}</td>
+      <td>${p.stock<=p.minLevel?`<button class="btn btn-sm btn-danger" onclick="reorderProduct(${p.id})">Reorder</button>`:'—'}</td>
     </tr>`).join('');
   drawCategoryChart();drawValueChart();
 }
 
+function reorderProduct(id){
+  const p = products.find(x => x.id === id);
+  if(!p) return;
+  const qty = prompt(`Reorder ${p.name}\nCurrent Stock: ${p.stock} ${p.unit}\nMin Level: ${p.minLevel} ${p.unit}\n\nEnter quantity to restock:`, Math.max(p.minLevel * 2, 20));
+  if(qty === null) return;
+  const num = parseInt(qty);
+  if(isNaN(num) || num <= 0) { showToast('Invalid quantity','error'); return; }
+  
+  p.stock += num;
+  showToast(`Successfully restocked ${num} units of ${p.name}`,'success');
+  saveCurrentState();
+  
+  // Refresh views
+  if(document.getElementById('page-reports').classList.contains('active')) initReports();
+  if(document.getElementById('page-prediction').classList.contains('active')) runPrediction();
+  if(document.getElementById('page-dashboard').classList.contains('active')) initDashboard();
+  
+  if(typeof updateDashboardStats === 'function') updateDashboardStats();
+}
+
 function drawCategoryChart(){
-  const ctx=document.getElementById('categoryChart')?.getContext('2d');if(!ctx) return;
-  if(charts.category)charts.category.destroy();
-  const cats={};products.forEach(p=>{cats[p.category]=(cats[p.category]||0)+1;});
-  const colors=['#7c6aff','#00d4aa','#f59e0b','#38bdf8','#f97316','#ec4899'];
-  charts.category=new Chart(ctx,{type:'doughnut',data:{labels:Object.keys(cats),datasets:[{data:Object.values(cats),backgroundColor:colors,borderWidth:0}]},options:{responsive:true,plugins:{legend:{position:'right',labels:{color:'#6b7aa1'}}}}});
+  const ctx=document.getElementById('categoryChart')?.getContext('2d');
+  if(!ctx) return;
+  if(charts.category) charts.category.destroy();
+  
+  const cats={};
+  products.forEach(p => { 
+    const c = p.category || 'Uncategorized';
+    cats[c] = (cats[c] || 0) + 1; 
+  });
+  
+  const labels = Object.keys(cats);
+  const data = Object.values(cats);
+  
+  if (labels.length === 0) return;
+
+  const colors = ['#7c6aff', '#00d4aa', '#f59e0b', '#38bdf8', '#f97316', '#ec4899', '#8b5cf6', '#10b981'];
+  
+  charts.category = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels,
+      datasets: [{
+        data,
+        backgroundColor: colors,
+        borderWidth: 2,
+        borderColor: 'rgba(15, 23, 42, 0.5)',
+        hoverOffset: 15
+      }]
+    },
+    options: {
+      responsive: true,
+      cutout: '65%',
+      plugins: {
+        legend: {
+          position: 'right',
+          labels: { color: '#6b7aa1', font: { size: 12, family: 'Inter' }, padding: 20 }
+        },
+        tooltip: {
+          backgroundColor: 'rgba(15, 23, 42, 0.9)',
+          padding: 12,
+          callbacks: {
+            label: (ctx) => ` ${ctx.label}: ${ctx.raw} SKUs (${((ctx.raw/products.length)*100).toFixed(1)}%)`
+          }
+        }
+      }
+    }
+  });
 }
 
 function drawValueChart(){
-  const ctx=document.getElementById('valueChart')?.getContext('2d');if(!ctx) return;
-  if(charts.value)charts.value.destroy();
-  const cats={};products.forEach(p=>{cats[p.category]=(cats[p.category]||0)+p.price*p.stock;});
-  const colors=['rgba(124,106,255,.7)','rgba(0,212,170,.7)','rgba(245,158,11,.7)','rgba(56,189,248,.7)','rgba(249,115,22,.7)','rgba(236,72,153,.7)'];
-  charts.value=new Chart(ctx,{type:'bar',data:{labels:Object.keys(cats),datasets:[{label:'Stock Value (₹)',data:Object.values(cats),backgroundColor:colors,borderRadius:8}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{color:'#6b7aa1'}},y:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1',callback:v=>'₹'+v.toLocaleString('en-IN')}}}}});
+  const ctx=document.getElementById('valueChart')?.getContext('2d');
+  if(!ctx) return;
+  if(charts.value) charts.value.destroy();
+  
+  const cats={};
+  products.forEach(p => {
+    const c = p.category || 'Uncategorized';
+    cats[c] = (cats[c] || 0) + (p.price * p.stock);
+  });
+  
+  const labels = Object.keys(cats);
+  const data = Object.values(cats);
+  
+  if (labels.length === 0) return;
+
+  const colors = ['rgba(124,106,255,0.7)', 'rgba(0,212,170,0.7)', 'rgba(245,158,11,0.7)', 'rgba(56,189,248,0.7)', 'rgba(249,115,22,0.7)'];
+
+  charts.value = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Stock Value (₹)',
+        data,
+        backgroundColor: colors,
+        borderRadius: 6,
+        hoverBackgroundColor: colors.map(c => c.replace('0.7', '0.9'))
+      }]
+    },
+    options: {
+      responsive: true,
+      indexAxis: 'y',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ` Value: ₹${ctx.raw.toLocaleString('en-IN')}`
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(255,255,255,.04)' },
+          ticks: { color: '#6b7aa1', callback: v => '₹' + v.toLocaleString('en-IN') }
+        },
+        y: {
+          grid: { display: false },
+          ticks: { color: '#6b7aa1' }
+        }
+      }
+    }
+  });
 }
 
 function exportReport(){

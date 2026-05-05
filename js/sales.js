@@ -40,9 +40,88 @@ function drawSalesChart(){
   const ctx=document.getElementById('salesChart')?.getContext('2d');
   if(!ctx) return;
   if(charts.sales) charts.sales.destroy();
-  const months=MONTHS.slice(0,new Date().getMonth()+1);
-  const data=months.map(()=>Math.floor(5000+Math.random()*25000));
-  charts.sales=new Chart(ctx,{type:'bar',data:{labels:months,datasets:[{label:'Revenue (₹)',data,backgroundColor:'rgba(0,212,170,.6)',borderRadius:8,hoverBackgroundColor:'rgba(0,212,170,.8)'}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{color:'#6b7aa1'}},y:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1',callback:v=>'₹'+v.toLocaleString('en-IN')}}}}});
+
+  const now = new Date();
+  const monthsToShow = 8; 
+  const labels = [];
+  const revenueData = [];
+  
+  // Group sales by month accurately
+  const salesByMonth = sales.reduce((acc, s) => {
+    const d = new Date(s.date);
+    const key = `${d.getFullYear()}-${d.getMonth()}`;
+    acc[key] = (acc[key] || 0) + s.total;
+    return acc;
+  }, {});
+
+  for(let i = monthsToShow - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const monthName = MONTHS[d.getMonth()];
+    // Add year if it's January or the first label to clarify timeline
+    const label = (d.getMonth() === 0 || i === monthsToShow - 1) ? `${monthName} '${d.getFullYear().toString().slice(-2)}` : monthName;
+    labels.push(label);
+    
+    const key = `${d.getFullYear()}-${d.getMonth()}`;
+    revenueData.push(salesByMonth[key] || 0);
+  }
+
+  // Create a beautiful gradient for the growth chart
+  const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+  gradient.addColorStop(0, 'rgba(0, 212, 170, 0.3)');
+  gradient.addColorStop(1, 'rgba(0, 212, 170, 0)');
+
+  charts.sales = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Revenue (₹)',
+        data: revenueData,
+        borderColor: '#00d4aa',
+        borderWidth: 3,
+        backgroundColor: gradient,
+        fill: true,
+        tension: 0.4,
+        pointBackgroundColor: '#00d4aa',
+        pointBorderColor: '#fff',
+        pointBorderWidth: 2,
+        pointRadius: 4,
+        pointHoverRadius: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: 'rgba(15, 23, 42, 0.9)',
+          titleColor: '#fff',
+          bodyColor: '#fff',
+          padding: 12,
+          displayColors: false,
+          callbacks: {
+            label: (context) => `Revenue: ₹${context.parsed.y.toLocaleString('en-IN')}`
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: '#6b7aa1', font: { size: 11 } }
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: 'rgba(255, 255, 255, 0.05)' },
+          ticks: { 
+            color: '#6b7aa1',
+            font: { size: 11 },
+            callback: v => v >= 1000 ? `₹${(v/1000).toFixed(1)}k` : `₹${v.toLocaleString('en-IN')}`
+          }
+        }
+      }
+    }
+  });
 }
 
 let saleItems=[];

@@ -75,6 +75,14 @@ async function checkOnboarding(){
     }
     document.getElementById('onboardingOverlay').style.display='flex';
     document.body.classList.add('initial-load');
+    
+    // Pre-fill last email
+    const lastEmail = localStorage.getItem('smartstock_last_email');
+    if(lastEmail) {
+      document.getElementById('loginEmail').value = lastEmail;
+      document.getElementById('rememberMe').checked = true;
+    }
+    
     toggleAuthMode('login');
   } catch(err){ console.error('DB init failed',err); showToast('Database error','error'); }
 }
@@ -106,6 +114,10 @@ function isValidEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
 async function handleLogin(){
   const email = document.getElementById('loginEmail').value.trim().toLowerCase();
   if(!isValidEmail(email)){ showToast('Invalid email','error'); return; }
+  const remember = document.getElementById('rememberMe').checked;
+  if(remember) localStorage.setItem('smartstock_last_email', email);
+  else localStorage.removeItem('smartstock_last_email');
+  
   const user = await InventoryDB.getUser(email);
   if(user) startVerification(email,'login');
   else showToast('Account not found. Create one.','error');
@@ -199,6 +211,10 @@ async function finishOnboarding(){
   sales=[...SAMPLE_SALES]; suppliers=[...SAMPLE_SUPPLIERS];
   currentUser=aEmail;
   await saveCurrentState(); await InventoryDB.setSession(aEmail);
+  
+  // Store email for next login attempt
+  localStorage.setItem('smartstock_last_email', aEmail);
+  
   document.getElementById('onboardingOverlay').style.display='none';
   document.body.classList.remove('initial-load');
   applyAdminData(); navigate('dashboard');
@@ -255,6 +271,7 @@ function navigate(page, el){
 }
 
 function toggleSidebar(){ document.getElementById('sidebar').classList.toggle('open'); }
+function openHelpModal(){ document.getElementById('helpModal').classList.add('active'); }
 function closeModalOnOverlay(e){ if(e.target.classList.contains('modal-overlay')) e.target.classList.remove('active'); }
 
 // ==================== TOAST ====================
@@ -336,16 +353,90 @@ function drawStockChart(months=6){
   const ctx=document.getElementById('stockChart')?.getContext('2d');
   if(!ctx) return;
   if(charts.stock) charts.stock.destroy();
-  const labels=Array.from({length:months},(_,i)=>MONTHS[(new Date().getMonth()-months+1+i+12)%12]);
-  const totalStock=products.reduce((s,p)=>s+p.stock,0);
-  const vals=labels.map(()=>Math.floor(totalStock*(.7+Math.random()*.6)));
-  charts.stock=new Chart(ctx,{type:'line',data:{labels,datasets:[{label:'Total Stock',data:vals,borderColor:'#7c6aff',backgroundColor:'rgba(124,106,255,.1)',fill:true,tension:.4,pointBackgroundColor:'#7c6aff',pointRadius:4,pointHoverRadius:6}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1'}},y:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1'}}}}});
+
+  const now = new Date();
+  const labels = [];
+  const salesByMonth = {};
+  
+  // Initialize sales grouping
+  sales.forEach(s => {
+    const d = new Date(s.date);
+    const key = `${d.getFullYear()}-${d.getMonth()}`;
+    const qty = s.items.reduce((sum, item) => sum + item.qty, 0);
+    salesByMonth[key] = (salesByMonth[key] || 0) + qty;
+  });
+
+  const totalStockNow = products.reduce((s,p)=>s+p.stock,0);
+  const vals = [];
+  
+  for(let i=months-1; i>=0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    labels.push(MONTHS[d.getMonth()]);
+    const key = `${d.getFullYear()}-${d.getMonth()}`;
+    
+    // For a realistic trend:
+    // Current month is actual stock.
+    // Previous months are estimated based on sales and a simulated restock factor
+    if (i === 0) {
+      vals.push(totalStockNow);
+    } else {
+      const sold = salesByMonth[key] || 0;
+      // We assume restocks roughly balance sales over time with some variance
+      const seed = (totalStockNow % 50) + (d.getMonth() * 5);
+      const variance = (seed % 15) - 7; 
+      const estimatedStock = Math.max(10, totalStockNow - (sold * 0.5) + variance);
+      vals.push(Math.round(estimatedStock));
+    }
+  }
+
+  charts.stock=new Chart(ctx,{
+    type:'line',
+    data:{
+      labels,
+      datasets:[{
+        label:'Total Stock',
+        data:vals,
+        borderColor:'#7c6aff',
+        backgroundColor:'rgba(124,106,255,.1)',
+        fill:true,
+        tension:.4,
+        pointBackgroundColor:'#7c6aff',
+        pointRadius:4,
+        pointHoverRadius:6
+      }]
+    },
+    options:{
+      responsive:true,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1'}},
+        y:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#6b7aa1'}}
+      }
+    }
+  });
 }
 function updateChart(v){ drawStockChart(parseInt(v)); }
 
 // ==================== GLOBAL SEARCH ====================
 function handleGlobalSearch(val){
-  if(!val.trim()) return renderProductsTable();
-  const q=val.toLowerCase();
-  renderProductsTable(products.filter(p=>p.name.toLowerCase().includes(q)||p.sku.toLowerCase().includes(q)||p.category.toLowerCase().includes(q)));
+  const q=val.trim().toLowerCase();
+  if(!q) {
+    renderProductsTable();
+    return;
+  }
+  
+  // Ensure we are on the products page to show results
+  const productsPage = document.getElementById('page-products');
+  if (productsPage && !productsPage.classList.contains('active')) {
+    navigate('products');
+  }
+
+  const results = products.filter(p => 
+    p.name.toLowerCase().includes(q) || 
+    p.sku.toLowerCase().includes(q) || 
+    p.category.toLowerCase().includes(q) ||
+    (p.supplier && p.supplier.toLowerCase().includes(q))
+  );
+  
+  renderProductsTable(results);
 }
